@@ -47,7 +47,7 @@
   });
 })();
 /* RL_FRESH_END */
-const C='study-planner-v46-adventure'; // 2026-12-01：網址列色改成頁首深藍
+const C='study-planner-v47-adventure'; // 2026-12-02：分享卡換放大版母版
 const A=['./','index.html','manifest.json','icon-192.png','icon-512.png','icon-maskable-512.png','icon.svg','ridgeline-ui.css','favicon.svg','favicon-32.png','rl-mark-denali-white.png','rl-mark-denali-navy.png',
   'vendor/round-ui/sp-round.woff2','vendor/fluent-3d/ninja.png','vendor/fluent-3d/fire.png','vendor/fluent-3d/star.png','vendor/fluent-3d/check.png','vendor/fluent-3d/calendar.png','vendor/fluent-3d/tearoff.png','vendor/fluent-3d/scroll.png','vendor/fluent-3d/swords.png','vendor/fluent-3d/gear.png','vendor/fluent-3d/locked.png','vendor/fluent-3d/timer.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(A).catch(()=>{})))});
