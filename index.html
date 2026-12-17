@@ -52,6 +52,7 @@
   .hero .hgo:active{transform:scale(.98)}
   .hero.done .hgo{background:var(--card);color:var(--brandtx);border:2px solid var(--brandbg);box-shadow:none}
   .mempty{margin-top:12px;padding:14px;border-radius:14px;background:var(--bg);border:1px dashed var(--line);text-align:center}
+  .outnote{margin:10px 0 0;font-size:15px;line-height:1.7;color:var(--ink)}
   .mempty p{margin:0 0 12px;font-size:15px;line-height:1.7;color:var(--ink)}
   .mempty .btn{max-width:320px;margin:0 auto}
   h2{font-size:16px;font-weight:800}
@@ -830,7 +831,7 @@ function loadFramework(){
 }
 /* 一鍵載入：完整示範（科目 + 一週作息），給想參考的人 */
 function loadDemo(){
-  if((S.subjects.length||S.routine.length) && !confirm('載入完整示範（科目＋一週作息）？會覆蓋目前的科目與作息。')) return;
+  if((S.subjects.length||S.routine.length||targetRows().length) && !confirm('載入完整示範（科目＋一週作息）？會覆蓋目前的科目、作息與總目標項目；單次任務、打勾紀錄和學生資料會保留。')) return;
   const D=seed(); D.subjects=frameworkSubjects();
   const add=(days,start,end,type,subjectId,label,note)=>D.routine.push({id:nid('r'),days,start,end,type,subjectId:subjectId||null,chapter:null,label:label||'',note:note||''});
   const wd=[1,2,3,4,5];
@@ -842,7 +843,9 @@ function loadDemo(){
   add([6],'10:00','11:30','self','g2_gw','修行・國文','');
   add([0],'16:00','17:00','rest',null,'複習本週 + 休息','週日輕鬆一點');
   D.plan.targets=[{kind:'subject',subjectId:'g1_ma',target:9},{kind:'subject',subjectId:'g2_na',target:8},{kind:'custom',name:'數學練習題',target:200,done:0,unit:'題'}];
-  S=D; save(); go('today'); toast('🎬 已載入完整示範');
+  /* 2026-12-17：以前整份換掉，連單次任務、打勾、學生名字都一起清空，確認視窗卻沒講 */
+  S.subjects=D.subjects; S.routine=D.routine; S.plan=S.plan||D.plan; S.plan.targets=D.plan.targets;
+  save(); go('today'); toast('🎬 已載入完整示範');
 }
 /* ---------- 載入 / 儲存 ---------- */
 let S = load();
@@ -872,7 +875,9 @@ function isRestDay(d){const p=S.plan||defaultPlan(), dow=d.getDay();return (p.ex
 function isStudyDay(d){return inPlan(d)&&!isRestDay(d);}
 function eachDate(a,b,fn){const d=parseDay(a), e=parseDay(b); for(;d<=e;d.setDate(d.getDate()+1))fn(new Date(d));}
 function dateSpanLabel(a,b){return `${(+a.split('-')[1])}/${(+a.split('-')[2])}–${(+b.split('-')[1])}/${(+b.split('-')[2])}`;}
-function minsOf(b){const s=(b.start||'').split(':').map(Number), e=(b.end||'').split(':').map(Number); if(s.length<2||e.length<2||isNaN(s[0])||isNaN(e[0]))return 0; return Math.max(0,e[0]*60+e[1]-s[0]*60-s[1]);}
+function minsOf(b){return spanMin(b.start,b.end);}
+/* 兩個時刻相差幾分鐘；跨過午夜也算得出來（23:00–00:30＝90）。超過 12 小時視為填反了，回 0 */
+function spanMin(a,b){const s=(a||'').split(':').map(Number), e=(b||'').split(':').map(Number); if(s.length<2||e.length<2||isNaN(s[0])||isNaN(e[0]))return 0; const m=(e[0]*60+e[1]-s[0]*60-s[1]+1440)%1440; return m>720?0:m;}
 function studyBlocks(blks){return blks.filter(b=>b.type!=='rest');}
 function doneStudyBlocks(key,blks){return studyBlocks(blks).filter(b=>isChecked(key,b._k));}
 function targetRows(){return (S.plan&&S.plan.targets||[]).filter(t=>Number(t.target)>0&&(t.kind==='custom'||subjOf(t.subjectId)));}
@@ -968,7 +973,7 @@ function rankInfo(){const xp=plannerXPval(),i=rankIdxOf(xp),r=NRANKS[i],nx=NRANK
 /* 本計畫累積成就（絕招條件用）*/
 function totalChapsDone(){let n=0;(S.subjects||[]).forEach(s=>s.chaps.forEach(c=>{if(c.done)n++;}));return n;}
 function totalTasksDone(){let n=0;for(const k in (S.checks||{})){n+=Object.keys(S.checks[k]).length;}return n;}
-function totalFullDays(){let n=0;for(const k in (S.checks||{})){const d=new Date(k+'T00:00:00');if(dayProgress(k,blocksFor(d)).all)n++;}return n;}
+function totalFullDays(){let n=0;for(const k in (S.checks||{})){const d=new Date(k+'T00:00:00');if(_led('f|'+k)||dayProgress(k,blocksFor(d)).all)n++;}return n;}
 function plannerStats(){const xp=plannerXPval(),b=S.ninjaBase||{};return {xp,rankIdx:rankIdxOf(xp),streak:streakDays(),
   chaps:Math.max(0,totalChapsDone()-(b.chaps||0)),tasks:Math.max(0,totalTasksDone()-(b.tasks||0)),fullDays:Math.max(0,totalFullDays()-(b.fullDays||0))};}
 /* 重置本計畫忍者修行：等級/修行值/絕招歸零，重新走三年（不動科目/進度打勾，也不動其他英語App）*/
@@ -1073,10 +1078,12 @@ function triggerConfetti() {
 function streakDays(){
   let n=0; let d=new Date(); d.setHours(0,0,0,0);
   for(let i=0;i<400;i++){
+    /* 2026-12-17：今天還沒做完不算斷（以前早上打開一律變 0 天）；沒排任務的休息日跳過不算斷；
+       過去達成過的日子以紀錄為準（之後改課表不會回頭讓它變成沒完成） */
     const key=ymd(d), P=dayProgress(key,blocksFor(d));
-    if(i===0 && P.total===0){ d.setDate(d.getDate()-1); continue; }
-    if(P.total===0) break;
-    if(P.all){n++; d.setDate(d.getDate()-1);} else break;
+    if(P.all||(i>0&&_led('f|'+key)))n++;
+    else if(!(i===0||(P.total===0&&isRestDay(d))))break;
+    d.setDate(d.getDate()-1);
   }
   return n;
 }
@@ -1136,12 +1143,19 @@ function renderTimerUI() {
   `;
 }
 
+/* 2026-12-17：用結束時刻算剩餘秒數。以前每秒減 1，手機鎖螢幕或切到別的 App 時計時會停住，25 分鐘變成永遠跑不完 */
+let pomoEnd = 0, pomoAudio = null;
+function pomoSync() { if (pomoEnd) pomoSeconds = Math.max(0, Math.ceil((pomoEnd - Date.now()) / 1000)); }
 function togglePomo() {
   if (pomoRunning) {
     clearInterval(pomoInterval);
-    pomoRunning = false;
+    pomoSync();
+    pomoRunning = false; pomoEnd = 0;
   } else {
     pomoRunning = true;
+    pomoEnd = Date.now() + pomoSeconds * 1000;
+    /* 手機瀏覽器只准在點按當下開聲音，先開好，時間到才響得了 */
+    try { pomoAudio = pomoAudio || new (window.AudioContext || window.webkitAudioContext)(); pomoAudio.resume && pomoAudio.resume(); } catch (e) {}
     pomoInterval = setInterval(tickPomo, 1000);
   }
   renderTimerUI();
@@ -1149,7 +1163,7 @@ function togglePomo() {
 
 function resetPomo() {
   clearInterval(pomoInterval);
-  pomoRunning = false;
+  pomoRunning = false; pomoEnd = 0;
   pomoSeconds = pomoDuration;
   renderTimerUI();
 }
@@ -1160,8 +1174,8 @@ function setPomoPreset(mins) {
 }
 
 function tickPomo() {
+  pomoSync();
   if (pomoSeconds > 0) {
-    pomoSeconds--;
     const displayEl = document.getElementById('timerDisplay');
     if (displayEl) {
       const m = Math.floor(pomoSeconds / 60);
@@ -1170,7 +1184,7 @@ function tickPomo() {
     }
   } else {
     clearInterval(pomoInterval);
-    pomoRunning = false;
+    pomoRunning = false; pomoEnd = 0;
     playFocusBeep();
     awardXP(10);
     toast('🌀 專注修行完成！獲得 +10 XP');
@@ -1181,7 +1195,7 @@ function tickPomo() {
 
 function playFocusBeep() {
   try {
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const audioCtx = pomoAudio || new (window.AudioContext || window.webkitAudioContext)();
     const notes = [523.25, 659.25, 783.99, 1046.50];
     notes.forEach((freq, idx) => {
       setTimeout(() => {
@@ -1351,7 +1365,7 @@ function blocksFor(d){
   const dow=d.getDay(), key=ymd(d);
   const out=[];
   // eng 類型的區塊與「每日英語」卡共用同一個打勾狀態（eng_日期），不會重複計算
-  S.routine.forEach(r=>{ if(r.days.includes(dow)) out.push({...r,_k:r.type==='eng'?('eng_'+key):('r_'+r.id),_src:'routine'}); });
+  S.routine.forEach(r=>{ if(r.days.includes(dow)&&(!r.since||key>=r.since)) out.push({...r,_k:r.type==='eng'?('eng_'+key):('r_'+r.id),_src:'routine'}); });
   (S.events[key]||[]).forEach(e=> out.push({...e,_k:e.type==='eng'?('eng_'+key):('e_'+e.id),_src:'event'}) );
   out.sort((a,b)=>(a.start||'').localeCompare(b.start||''));
   return out;
@@ -1418,16 +1432,21 @@ function renderTodayPreview(t,key){
     +(rows||'<p class="tpe">今天還沒有排任務。按上面的金色按鈕排一件最小的事。</p>')
     +(blks.length>8?`<p class="tpe">還有 ${blks.length-8} 項，到「今日」分頁看全部。</p>`:'');
 }
-function heroGo(){
+function heroGo(add){
   cur=new Date(); cur.setHours(0,0,0,0);
   const P=dayProgress(ymd(cur),blocksFor(cur));
   go('today');
-  if(!P.total)quickAdd();
+  if(add||!P.total)quickAdd();
 }
+/* 有任務但都不在進度分母裡：說清楚為什麼，不要寫成「還沒有任務」 */
+function planEnded(){const p=S.plan||defaultPlan();return ymd(new Date())>p.end;}
+function outOfPlanNote(){const p=S.plan||defaultPlan();
+  return `這些任務在休息日，或不在「${esc(p.name||'總目標')}」期間（${p.start.replace(/-/g,'/')}–${p.end.replace(/-/g,'/')}）內，所以不算進完成率。`
+    +(planEnded()?'總目標期間已經結束，':'')+'可到「設定」更新起訖日期。<button type="button" class="btn ghost mt" onclick="go(\'set\')">到設定調整</button>';}
 function renderMonth(){
   const y=curMonth.getFullYear(), m=curMonth.getMonth(), tKey=ymd(new Date());
   const p=S.plan||defaultPlan();
-  document.getElementById('mTitle').innerHTML=`${y} 年 ${m+1} 月<small>${p.name||'總目標'}・點日期看內容</small>`;
+  document.getElementById('mTitle').innerHTML=`${y} 年 ${m+1} 月<small>${esc(p.name||'總目標')}・點日期看內容</small>`;
   renderHero();
   const first=new Date(y,m,1); const start=new Date(first); start.setDate(1-first.getDay());
   let h='';
@@ -1473,7 +1492,7 @@ function renderMonth(){
       <div class="goalstat"><b>${ms.doneDays}/${ms.days}</b><span>有效學習日</span></div>
       <div class="goalstat"><b>${Math.round(ms.mins/60*10)/10}</b><span>完成小時</span></div>
     </div>
-    <div class="subsum">${subjHtml}</div>`:`<div class="mempty"><p>這個月還沒有科目任務，所以進度還是 0。先排一件事，月曆就會開始累積。</p><button type="button" class="btn" onclick="heroGo()">＋ 新增第一個任務</button><button type="button" class="btn ghost mt" onclick="go('week')">到修行表排每週固定時段</button></div>`}
+    <div class="subsum">${subjHtml}</div>`:dayRows?`<p class="outnote">${outOfPlanNote()}</p>`:`<div class="mempty"><p>這個月還沒有科目任務，所以進度還是 0。先排一件事，月曆就會開始累積。</p><button type="button" class="btn" onclick="heroGo(true)">＋ 新增第一個任務</button><button type="button" class="btn ghost mt" onclick="go('week')">到修行表排每週固定時段</button></div>`}
     ${tgtHtml?`<div class="subsum">${tgtHtml}</div>`:''}
     ${dayRows?`<div class="monthlist">${dayRows}</div>`:''}
   </div>`;
@@ -1504,8 +1523,8 @@ function renderTodayStatus(d,key,blks,doneBlk){
   const total=P.total, done=P.done;
   const p=S.plan||defaultPlan(), gs=goalStats(p.start,p.end);
   const goalHint=targetRows().length?`<div class="card setrow" style="margin-top:10px">
-    <h2>${isStudyDay(d)?'🎯 今日目標節奏':'🍃 今日不列入有效學習日'}</h2>
-    <p>${isStudyDay(d)?`總目標還差 <b>${gs.targetNeed}</b> 個目標量，剩餘有效學習日 <b>${gs.leftDays}</b> 天，平均每天約 <b>${gs.dailyNeed.toFixed(1)}</b>。`:'週末或休息日已從總目標進度分母排除；可以休息，或只做輕量複習。'}</p>
+    <h2>${isStudyDay(d)?'🎯 今日目標節奏':inPlan(d)?'🍃 今日不列入有效學習日':'📅 不在總目標期間內'}</h2>
+    <p>${isStudyDay(d)?`總目標還差 <b>${gs.targetNeed}</b> 個目標量，剩餘有效學習日 <b>${gs.leftDays}</b> 天，平均每天約 <b>${gs.dailyNeed.toFixed(1)}</b>。`:inPlan(d)?'週末或休息日已從總目標進度分母排除；可以休息，或只做輕量複習。':`「${esc(p.name||'總目標')}」的期間是 ${p.start.replace(/-/g,'/')}–${p.end.replace(/-/g,'/')}，可到「設定」更新起訖日期。`}</p>
   </div>`:'';
   if(!total){el.innerHTML=goalHint;return;}
   const pct=Math.round(done/total*100), all=P.all;
@@ -1534,9 +1553,11 @@ function markAllToday(key){
 function copyDayFull(off){
   const src=new Date(cur); src.setDate(src.getDate()+off);
   const blks=blocksFor(src); if(!blks.length){toast('那天沒有安排可複製');return;}
-  const tk=ymd(cur); if(!S.events[tk])S.events[tk]=[];
-  blks.forEach(b=>S.events[tk].push({id:nid('e'),start:b.start,end:b.end,type:b.type,subjectId:b.subjectId||null,chapter:b.chapter||null,label:b.label||'',note:b.note||''}));
-  save(); renderToday(); toast('已複製 '+blks.length+' 項到今天');
+  const tk=ymd(cur), sig=b=>[b.start,b.end,b.type,b.subjectId||'',b.label||''].join('|'), have=new Set(blocksFor(cur).map(sig));
+  const add=blks.filter(b=>!have.has(sig(b))); if(!add.length){toast('那天的安排今天都已經有了');return;}
+  if(!S.events[tk])S.events[tk]=[];
+  add.forEach(b=>S.events[tk].push({id:nid('e'),start:b.start,end:b.end,type:b.type,subjectId:b.subjectId||null,chapter:b.chapter||null,label:b.label||'',note:b.note||''}));
+  save(); renderToday(); toast('已複製 '+add.length+' 項');
 }
 function taskCard(b,key){
   const T=TYPES[b.type]||TYPES.custom;
@@ -1587,7 +1608,8 @@ function toggleTask(key,bk,ev){
 }
 function advChap(sid,ev){ev&&ev.stopPropagation();const s=subjOf(sid);const c=s.chaps.find(x=>!x.done);if(c){c.done=true;if(!c.xp){c.xp=1;awardXP(30);}save();renderToday();toast('⚡ 習得「'+c.n+'」！+30 修行經驗');}}
 function advChapNamed(sid,name,ev){ev&&ev.stopPropagation();name=decodeURIComponent(name);const s=subjOf(sid);const c=s.chaps.find(x=>x.n===name);if(c&&!c.done){c.done=true;if(!c.xp){c.xp=1;awardXP(30);}save();renderToday();toast('⚡ 習得「'+c.n+'」！+30 修行經驗');}}
-function delEvent(key,id,ev){ev.stopPropagation();if(!confirm('刪除這個當天事件？'))return;S.events[key]=(S.events[key]||[]).filter(e=>e.id!==id);if(!S.events[key].length)delete S.events[key];save();renderToday();}
+/* 2026-12-17：編輯視窗裡的「刪除」沒有傳事件物件，原本直接出錯、按了沒反應 */
+function delEvent(key,id,ev){ev&&ev.stopPropagation();if(!confirm('刪除這個當天事件？'))return;S.events[key]=(S.events[key]||[]).filter(e=>e.id!==id);if(!S.events[key].length)delete S.events[key];save();renderToday();}
 function editBlock(src,id,key){ if(src==='routine'){const r=S.routine.find(x=>x.id===id);openBlock(r);} else {const e=(S.events[key]||[]).find(x=>x.id===id);openEvent(e,key);} }
 
 /* streak：連續全部完成的天數（到今天為止） */
@@ -1744,7 +1766,7 @@ function renderWeek(){
       <div class="goalstat"><b>${ws.targetNeed}</b><span>總目標剩餘量</span></div>
     </div>
     <div class="subsum">${subjHtml}</div>
-    <div class="wline">依目前總目標，剩餘有效學習日約 <b>${ws.leftDays}</b> 天，平均每天要推進 <b>${ws.dailyNeed.toFixed(1)}</b> 個目標量。</div>
+    <div class="wline">${planEnded()?outOfPlanNote():ws.targetNeed&&!ws.leftDays?`總目標還差 <b>${ws.targetNeed}</b>，但期間內已經沒有有效學習日了，請到「設定」延長結束日期。`:`依目前總目標，剩餘有效學習日約 <b>${ws.leftDays}</b> 天，平均每天要推進 <b>${ws.dailyNeed.toFixed(1)}</b> 個目標量。`}</div>
   </div>`;
   for(let dw=1;dw<=7;dw++){ const dow=dw%7; // 週一..週日
     const dayDate=new Date(mon); dayDate.setDate(mon.getDate()+dw-1);
@@ -1815,6 +1837,8 @@ function renderProg(){
   list.innerHTML=h;
 }
 let openSub={}, openYear={'國一':true,'國二':true,'國三':true};
+/* 在原文上找位置再跳脫：以前用輸入的字組正規表示式，打「(」「*」整頁會停住 */
+function markHit(t,q){const i=t.toLowerCase().indexOf(q);return i<0?esc(t):esc(t.slice(0,i))+'<mark style="background:#ffe08a;color:#2b2417;padding:0 2px;border-radius:3px">'+esc(t.slice(i,i+q.length))+'</mark>'+esc(t.slice(i+q.length));}
 function subjCard(s, q){
   const dd=s.chaps.filter(c=>c.done).length, tt=s.chaps.length, pct=tt?Math.round(dd/tt*100):0;
   const opened=openSub[s.id];
@@ -1822,7 +1846,7 @@ function subjCard(s, q){
   const tagB=s.tag?`<span class="gtag" style="background:${tcol}22;color:${tcol}">${s.tag==='複習'?'🔁複習':s.tag==='預習'?'🌱預習':esc(s.tag)}</span>`:'';
   const chaps=s.chaps.map((c,i)=>{
     const isMatch=q&&c.n.toLowerCase().includes(q);
-    const chapNameHtml=isMatch?esc(c.n).replace(new RegExp(`(${esc(q)})`,'gi'),'<mark style="background:#ffe08a;color:#2b2417;padding:0 2px;border-radius:3px">$1</mark>'):esc(c.n);
+    const chapNameHtml=isMatch?markHit(c.n,q):esc(c.n);
     return `<div class="chap ${c.done?'done':''}"><button class="ck" onclick="toggleChap('${s.id}',${i})">${c.done?'✓':''}</button><span>${chapNameHtml}</span><button class="del" onclick="delChap('${s.id}',${i})">✕</button></div>`;
   }).join('');
   return `<div class="card subj">
@@ -1879,8 +1903,8 @@ function renderSet(){
     <p>用總目標看每天與每週是否真的往前推進；週末和休息日會從進度分母排除。</p>
     <div class="field"><label>目標名稱</label><input type="text" value="${esc(p.name||'')}" onchange="S.plan.name=this.value;save();renderSet()"></div>
     <div class="row2">
-      <div class="field"><label>開始日期</label><input type="date" value="${esc(p.start)}" onchange="S.plan.start=this.value;save();renderSet()"></div>
-      <div class="field"><label>結束日期</label><input type="date" value="${esc(p.end)}" onchange="S.plan.end=this.value;save();renderSet()"></div>
+      <div class="field"><label>開始日期</label><input type="date" value="${esc(p.start)}" onchange="setPlanDate('start',this)"></div>
+      <div class="field"><label>結束日期</label><input type="date" value="${esc(p.end)}" onchange="setPlanDate('end',this)"></div>
     </div>
     <label class="chk"><input type="checkbox" ${p.excludeWeekends?'checked':''} onchange="S.plan.excludeWeekends=this.checked;save();renderSet()"><span>週六、週日不列入有效學習日</span></label>
     <div class="field"><label>固定休息日</label><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px">${restChecks}</div></div>
@@ -1890,6 +1914,7 @@ function renderSet(){
       <div class="goalstat"><b>${planStats.targetNeed}</b><span>剩餘目標量</span></div>
       <div class="goalstat"><b>${planStats.dailyNeed.toFixed(1)}</b><span>每日需完成量</span></div>
     </div>
+    ${planStats.targetNeed&&!planStats.leftDays?'<p>⚠ 期間內已經沒有有效學習日，請延長結束日期，才算得出每天要做多少。</p>':''}
     <div class="field"><label>總目標項目</label>${targetHtml}<div class="targethint">章節目標：選科目與目標章數。自訂目標：名稱、已完成、總量、單位，例如「數學題目 40/300 題」。</div></div>
     <div style="display:flex;gap:10px;margin-top:12px">
       <button class="btn ghost" style="flex:1" onclick="addTargetSubject()">＋ 科目章節目標</button>
@@ -1937,7 +1962,7 @@ function renderSet(){
     ④ 暑假建議<b>複習 : 預習 ≈ 6:4</b>，先把國一觀念（尤其數學）補穩，再輕鬆預習國二。<br>
     ⑤ 每天英語忍術 15–20 分鐘，長期比考前抱佛腳更有效。
   </details>`;
-  const on=document.getElementById('onbk'); if(on)on.checked=false;
+  const on=document.getElementById('onbk'); if(on)on.checked=!localStorage.getItem('sp_onb');
 }
 function targetRowHtml(t,i){
   const kind=t.kind||'subject', sid=t.subjectId||'', target=Number(t.target)||0, s=subjOf(sid), max=s?s.chaps.length:999;
@@ -1956,6 +1981,13 @@ function targetRowHtml(t,i){
     <span style="font-size:13px;color:var(--muted);text-align:center">章</span>
     <button type="button" onclick="removeTarget(${i})">✕</button>
   </div>`;
+}
+/* 用鍵盤打年份時會先經過 0002、0020 年：那種值先不收，等打完；結束早於開始時退回 */
+function setPlanDate(k,el){
+  const v=el.value, y=+v.slice(0,4); if(!v){el.value=S.plan[k];return;} if(y<2020||y>2099)return;
+  const n={start:S.plan.start,end:S.plan.end,[k]:v};
+  if(n.end<n.start){toast('結束日期要在開始日期之後');el.value=S.plan[k];return;}
+  S.plan[k]=v; save(); renderSet();
 }
 function setTargetKind(i,kind){
   const old=S.plan.targets[i]||{};
@@ -1983,8 +2015,16 @@ function removeTarget(i){S.plan.targets.splice(i,1);save();renderSet();}
 function toggleRestDay(d,on){S.plan.restDays=S.plan.restDays||[]; if(on&&!S.plan.restDays.includes(d))S.plan.restDays.push(d); if(!on)S.plan.restDays=S.plan.restDays.filter(x=>x!==d); save(); renderSet();}
 function toggleEngApp(id,v){S.eng.apps[id]=v; if(!v&&S.eng.primary===id){const f=ENGAPPS.find(a=>S.eng.apps[a.id]);S.eng.primary=f?f.id:null;} save();renderSet();}
 function updHead(){const ri=rankInfo();document.getElementById('hsub').innerHTML = (S.student?`<span>${esc(S.student)}・</span>`:'')+`<span><b style="color:#ffb27a">${ri.r.e} ${ri.r.n}</b></span> <span>🏅${ri.xp} 修行經驗</span>`;}
-function exportData(){const blob=new Blob([JSON.stringify(S,null,2)],{type:'application/json'});const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download='學習計畫備份_'+ymd(new Date())+'.json';a.click();URL.revokeObjectURL(u);}
-function importData(inp){const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const j=JSON.parse(r.result);if(!j||typeof j!=='object'||!Array.isArray(j.subjects))throw new Error('格式錯誤：無效的科目資料');S=norm(j);save();alert('匯入成功 ✓');go('today');}catch(e){alert('匯入失敗：'+(e.message||'檔案格式不正確'));}};r.readAsText(f);inp.value='';}
+function exportData(){const blob=new Blob([JSON.stringify({...S,ninjaXP:plannerXPval()},null,2)],{type:'application/json'});const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download='學習計畫備份_'+ymd(new Date())+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);}
+/* 2026-12-17：等級存在另一個共用紀錄裡，以前備份沒帶到，換手機還原後等級歸零、做過的任務又不能再拿分。
+   新備份直接帶數字；舊備份用紀錄推算（任務 5、全達成 20、章節 30），番茄鐘的分數無從得知。重置過等級的舊備份不推算 */
+function restoredXP(j){
+  if(Number.isFinite(j.ninjaXP))return Math.max(0,j.ninjaXP);
+  if(Object.keys(j.ninjaBase||{}).length)return 0;
+  let n=0; Object.keys(j.xpLedger||{}).forEach(k=>{n+=k.startsWith('f|')?20:5;});
+  j.subjects.forEach(s=>(s.chaps||[]).forEach(c=>{if(c&&c.xp)n+=30;})); return n;
+}
+function importData(inp){const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const j=JSON.parse(r.result);if(!j||typeof j!=='object'||!Array.isArray(j.subjects))throw new Error('格式錯誤：無效的科目資料');const nx=restoredXP(j);delete j.ninjaXP;S=norm(j);save();const mine=plannerXPval();if(nx>mine)Ninja.gain(nx-mine,'planner');checkJutsu(true);alert('匯入成功 ✓');cur=parseDay(ymd(new Date()));go('today');}catch(e){alert('匯入失敗：'+(e.message||'檔案格式不正確'));}};r.readAsText(f);inp.value='';}
 
 /* ---------- 友善時間選擇（時/分下拉 + 時長快速鍵）---------- */
 function timeSelects(pfx,value){
@@ -1995,17 +2035,15 @@ function timeSelects(pfx,value){
   for(let m=0;m<60;m+=5){const v=String(m).padStart(2,'0');mo+=`<option value="${v}" ${v===mm?'selected':''}>${v} 分</option>`;}
   return `<div class="tsel"><select id="${pfx}h" onchange="onTimeChange('${pfx}')">${ho}</select><span class="cln">:</span><select id="${pfx}m" onchange="onTimeChange('${pfx}')">${mo}</select></div>`;
 }
-/* 時間選單 06～23 時之後接 00～05 時（深夜），比較先後時 00～05 視為隔天 */
-function tmin(t){const [h,m]=String(t).split(':').map(Number);return ((h<6?h+24:h)*60)+(m||0);}
 function timeVal(pfx){const h=val(pfx+'h'),m=val(pfx+'m');return (h&&m)?h+':'+m:'';}
 function setEndFromStart(mins){
   const s=timeVal('st'); if(!s)return;
-  const [h,m]=s.split(':').map(Number); let t=Math.min(h*60+m+mins,23*60+55);
+  const [h,m]=s.split(':').map(Number); let t=(h*60+m+mins)%1440;
   const eh=String(Math.floor(t/60)).padStart(2,'0'), em=String(t%60).padStart(2,'0');
   const ehs=document.getElementById('enh'), ems=document.getElementById('enm');
   if(ehs)ehs.value=eh; if(ems)ems.value=em;
 }
-function onTimeChange(pfx){ if(pfx==='st'){ const s=timeVal('st'), e=timeVal('en'); if(s&&(!e||e<=s)) setEndFromStart(60); } }
+function onTimeChange(pfx){ if(pfx==='st'){ const s=timeVal('st'), e=timeVal('en'); if(s&&!spanMin(s,e)) setEndFromStart(60); } }
 /* 常用時段一鍵套用（同時設開始+結束）*/
 function setTime(s,e){const set=(id,v)=>{const el=document.getElementById(id);if(el)el.value=v;};
   set('sth',s.slice(0,2));set('stm',s.slice(3));set('enh',e.slice(0,2));set('enm',e.slice(3));}
@@ -2023,7 +2061,7 @@ let mDays=[], mType='self';
 function openBlock(r){
   const isNew=!r; r=r||{days:[new Date().getDay()||1],start:'09:00',end:'10:00',type:'self',subjectId:null,chapter:null,label:'',note:''};
   mDays=[...r.days]; mType=r.type;
-  mLblDirty=false; // 打開時標題視為自動；改類型/科目會連動，除非你手動打字
+  mLblDirty=!!r.label&&r.label!==autoTitleFrom(r.type,r.subjectId,r.chapter); // 自動標題才跟著類型/科目連動；上次自己打的標題不蓋掉
   const opts=subjOptions(r.subjectId);
   sheet(`<h3>${isNew?'新增固定時段':'編輯固定時段'}</h3>
     <div class="fld"><label>星期（可多選）</label>
@@ -2062,12 +2100,14 @@ function autoTitle(){return autoTitleFrom(mType,val('msub'),val('mchap'));}
 function syncTitle(){ if(mLblDirty)return; const el=document.getElementById('mlbl'); if(el)el.value=autoTitle(); }
 function onSubjChange(){ const mc=document.getElementById('mchap'); if(mc)mc.innerHTML=chapOptions(val('msub'),''); syncTitle(); }
 function lblEdited(){ mLblDirty=true; }
+/* 休息／英語／其他 這幾類畫面上沒有科目欄：切換類型前選過的科目不要偷偷存進去 */
+function pickedSubj(){const no=['rest','eng','custom'].includes(mType);return {subjectId:no?null:(val('msub')||null),chapter:no?null:(val('mchap')||null)};}
 function saveBlock(id){
   if(!mDays.length){alert('請至少選一個星期');return;}
-  const o={days:[...mDays].sort(),start:timeVal('st'),end:timeVal('en'),type:mType,subjectId:val('msub')||null,chapter:val('mchap')||null,label:val('mlbl').trim(),note:val('mnote').trim()};
-  if(o.start&&o.end&&tmin(o.end)<=tmin(o.start)){alert(`結束時間要晚於開始時間（目前是 ${o.start} – ${o.end}）`);return;}
+  const o={days:[...mDays].sort(),start:timeVal('st'),end:timeVal('en'),type:mType,...pickedSubj(),label:val('mlbl').trim(),note:val('mnote').trim()};
+  if(o.start&&o.end&&!spanMin(o.start,o.end)){alert(`結束時間要晚於開始時間，而且不超過 12 小時（目前是 ${o.start} – ${o.end}）`);return;}
   pushRecent(o.subjectId);
-  if(id){const r=S.routine.find(x=>x.id===id);Object.assign(r,o);} else {S.routine.push({id:nid('r'),...o});}
+  if(id){const r=S.routine.find(x=>x.id===id);Object.assign(r,o);} else {const w=parseDay();w.setDate(w.getDate()-(w.getDay()+6)%7);S.routine.push({id:nid('r'),since:ymd(w),...o});} // since：新時段從本週一算起，不會讓更早的日子多出「沒完成」
   save();closeOv();TAB==='today'?renderToday():renderWeek();
 }
 function delRoutine(id){if(!confirm('刪除這個固定時段？'))return;S.routine=S.routine.filter(x=>x.id!==id);save();closeOv();TAB==='today'?renderToday():renderWeek();}
@@ -2077,7 +2117,7 @@ function openEvent(e,key,def,needCat){
   key=key||ymd(cur); const isNew=!e;
   e=e||Object.assign({start:'09:00',end:'10:00',type:'custom',subjectId:null,chapter:null,label:'',note:''}, def||{});
   mType=e.type;
-  mLblDirty=false;
+  mLblDirty=!isNew&&!!e.label&&e.label!==autoTitleFrom(e.type,e.subjectId,e.chapter);
   const opts=subjOptions(e.subjectId);
   const dd=key.split('-');
   sheet(`<h3>${isNew?'新增當天事件':'編輯事件'}</h3>
@@ -2094,9 +2134,9 @@ function openEvent(e,key,def,needCat){
   syncSubjWrap();
 }
 function saveEvent(key,id){
-  const o={start:timeVal('st'),end:timeVal('en'),type:mType,subjectId:val('msub')||null,chapter:val('mchap')||null,label:val('mlbl').trim(),note:val('mnote').trim()};
-  if(!o.label&&!o.subjectId){alert('請輸入標題或選科目');return;}
-  if(o.start&&o.end&&tmin(o.end)<=tmin(o.start)){alert(`結束時間要晚於開始時間（目前是 ${o.start} – ${o.end}）`);return;}
+  const o={start:timeVal('st'),end:timeVal('en'),type:mType,...pickedSubj(),label:val('mlbl').trim(),note:val('mnote').trim()};
+  if(!o.label&&!o.subjectId){alert(mType==='custom'?'請輸入標題':'請輸入標題或選科目');return;}
+  if(o.start&&o.end&&!spanMin(o.start,o.end)){alert(`結束時間要晚於開始時間，而且不超過 12 小時（目前是 ${o.start} – ${o.end}）`);return;}
   pushRecent(o.subjectId);
   if(!S.events[key])S.events[key]=[];
   if(id){const e=S.events[key].find(x=>x.id===id);Object.assign(e,o);} else {S.events[key].push({id:nid('e'),...o});}
@@ -2127,7 +2167,12 @@ function saveSubject(sid){
   const grade=window.__grade||'國二', tag=val('stag'), color=window.__col||'#4f7cff', emoji=val('semoji').trim();
   const lines=val('schaps').split('\n').map(x=>x.trim()).filter(Boolean);
   if(sid){const s=subjOf(sid);s.name=name;s.grade=grade;s.tag=tag;s.color=color;s.emoji=emoji;
-    const old=s.chaps; s.chaps=lines.map(n=>{const p=old.find(c=>c.n===n);return{n,done:p?p.done:false};});
+    const old=s.chaps, same=lines.length===old.length;
+    /* 保留整筆章節紀錄（含已給過修行值的記號）；行數沒變＝改名，沿用原本那一章的進度，指定該章的任務也跟著改名 */
+    s.chaps=lines.map((n,i)=>{const p=old.find(c=>c.n===n); if(p)return {...p};
+      const o=same&&!lines.includes(old[i].n)?old[i]:null; if(!o)return {n,done:false};
+      [...S.routine,...Object.values(S.events).flat()].forEach(b=>{if(b.subjectId===sid&&b.chapter===o.n)b.chapter=n;});
+      return {...o,n};});
   } else { S.subjects.push({id:nid('s'),name,grade,tag,color,emoji,cat:null,chaps:lines.map(n=>({n,done:false}))}); }
   save();closeOv();openSub={};openYear[grade]=true;go('prog');
 }
@@ -2143,6 +2188,15 @@ function toast(msg){let t=document.getElementById('_toast');if(!t){t=document.cr
 /* 舊經驗遷移：本計畫既有完成章節 → 初始修行經驗（一次性，各App各自遷移自己的歷史） */
 (function(){var w=Ninja.get();if(!w.seen['planner']){var done=0;(S.subjects||[]).forEach(s=>s.chaps.forEach(c=>{if(c.done){done++;c.xp=1;}}));Ninja.backfill('planner',done*30);save();}checkJutsu(true);})();
 updHead(); go('month');
+/* App 放在背景過夜，隔天打開：原本看「今天」的畫面要跟著換到新的今天；番茄鐘也立刻補算 */
+let _dayKey=ymd(new Date());
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState!=='visible')return;
+  if(pomoRunning)tickPomo();
+  const k=ymd(new Date()); if(k===_dayKey)return;
+  const wasToday=ymd(cur)===_dayKey, wasMonth=ymd(curMonth).slice(0,7)===_dayKey.slice(0,7); _dayKey=k;
+  if(wasToday)cur=parseDay(k); if(wasMonth){curMonth=parseDay(k);curMonth.setDate(1);}
+  if(!document.getElementById('ov').classList.contains('show')){if(TAB==='month')renderMonth();if(TAB==='today')renderToday();if(TAB==='week')renderWeek();}
+});
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});}
 
 /* 新手引導 */

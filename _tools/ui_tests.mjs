@@ -368,12 +368,12 @@ try {
   await c.tap(navBtn('month'));
   cells = await c.eval(CELLS);
   const wantDays = [];
-  for (let d = 1; d <= daysIn(2028, 1); d++) if (new Date(2028, 1, d).getDay() === 3) wantDays.push(d);
+  for (let d = 1; d <= daysIn(2028, 1); d++) if (d >= 28 && new Date(2028, 1, d).getDay() === 3) wantDays.push(d);   // 2026-12-17：新時段從本週一（2/28）算起，不回填更早的日子
   wantDays.push(29);   // 第 3 節的單次任務
   wantDays.sort((a, b) => a - b);
   const gotDays = cells.filter((x) => !x.out && x.corner).map((x) => x.n);
-  ok('6.4 2 月月曆有任務的日子＝所有週三＋2/29（應 ' + JSON.stringify(wantDays) + '，實 ' + JSON.stringify(gotDays) + '）',
-    wantDays.length === 5 && JSON.stringify(gotDays) === JSON.stringify(wantDays), { wantDays, gotDays });
+  ok('6.4 2 月月曆有任務的日子＝2/29（每週三的新時段不回填本週一以前）（應 ' + JSON.stringify(wantDays) + '，實 ' + JSON.stringify(gotDays) + '）',
+    wantDays.length === 1 && JSON.stringify(gotDays) === JSON.stringify(wantDays), { wantDays, gotDays });
   const outWed = cells.filter((x) => x.out && x.corner).map((x) => x.i % 7);
   ok('6.5 月曆上前後月的灰格中，有任務的也都落在週三欄（樣本 ' + outWed.length + ' 格）', outWed.length >= 1 && outWed.every((col) => col === 3), outWed);
 
@@ -663,6 +663,64 @@ try {
     await c.eval(`history.back()`); await sleep(900);
     const left = await c.eval(`typeof window.__bk === 'undefined'`).catch(() => true);
     ok('13.7 在任務曆（首頁）按上一頁 → 離開這一頁（文件已換掉）', left === true, { left, idx: hist.currentIndex, n: hist.entries.length, after: await c.eval('[location.href, JSON.stringify(history.state)]').catch(() => null) });
+    await c.open(BASE, { clear: true });
+  }
+
+  console.log('\n[14 2026-12-17 除錯]');
+  {
+    // 今天＝2028-02-28 週一；每項都先放好資料再重開頁
+    const put = async (patch) => { await c.open(BASE, { clear: true }); await c.eval(`(()=>{const p=${JSON.stringify(patch)};Object.assign(S,p);save();})()`); await c.open(BASE, { clear: false }); };
+    const E0 = { apps: {}, note: '', primary: null };
+    await put({ eng: E0, events: { '2028-02-28': [{ id: 'x1', start: '09:00', end: '10:00', type: 'custom', subjectId: null, label: '段考', note: '' }] } });
+    await c.tap(navBtn('today'));
+    await c.tap(`document.querySelector('#taskList .card.task .body .tl')`);
+    await sheetOpen();
+    const rm = await c.tap(`document.querySelector('#sheet .sbtns .rm')`);
+    await sleep(300);
+    ok('14.1 編輯視窗裡按「刪除」真的刪掉，視窗也關閉', rm === true && !((await state()).events || {})['2028-02-28'] && !(await c.eval(`document.getElementById('ov').classList.contains('show')`)), { rm, ev: (await state()).events });
+
+    // 平日課表，上週五、四、三做完；週末休息；今天還沒做
+    const rt = [{ id: 'r1', days: [1, 2, 3, 4, 5], start: '09:00', end: '10:00', type: 'self', subjectId: null, label: '自習', note: '' }];
+    const ck = { '2028-02-25': { r_r1: true }, '2028-02-24': { r_r1: true }, '2028-02-23': { r_r1: true } };
+    const led = { 'f|2028-02-25': 1, 'f|2028-02-24': 1, 'f|2028-02-23': 1 };
+    await put({ eng: E0, routine: rt, checks: ck, xpLedger: led });
+    const s1 = await c.eval('streakDays()');
+    ok('14.2 今天還沒做、中間隔週末 → 連續仍是 3 天（實測 ' + s1 + '）', s1 === 3, s1);
+    await c.eval(`openBlock();document.getElementById('mlbl').value='新增';mDays=[1,2,3,4,5];saveBlock('')`);
+    const s2 = await c.eval(`[streakDays(),blocksFor(new Date(2028,1,25)).length,blocksFor(new Date(2028,1,28)).length,S.routine.length]`);
+    ok('14.3 今天新增每週時段 → 上週五仍 1 項、今天 2 項，連續天數不變', JSON.stringify(s2) === '[3,1,2,2]', s2);
+
+    const sp = await c.eval(`[spanMin('23:00','00:30'),spanMin('05:30','06:30'),spanMin('10:00','09:00'),spanMin('09:00','09:00'),minsOf({start:'09:00',end:'11:00'})]`);
+    ok('14.4 跨午夜 90 分、清晨 60 分算得出來；填反與相同＝0', JSON.stringify(sp) === '[90,60,0,0,120]', sp);
+
+    await c.eval(`(()=>{go('today');setPomoPreset(25);togglePomo();pomoEnd-=600000;tickPomo();})()`);
+    const pm = await c.eval('pomoSeconds');
+    await c.eval('togglePomo()');
+    ok('14.5 番茄鐘在背景停了 10 分鐘，回來直接補算（剩 ' + pm + ' 秒，應約 900）', pm >= 898 && pm <= 900, pm);
+
+    await c.eval(`(()=>{S.subjects=[{id:'s1',name:'測試',grade:'國二',tag:'',color:'#000',chaps:[{n:'甲',done:true,xp:1},{n:'乙(上)',done:false}]}];S.events={'2028-02-28':[{id:'k',start:'09:00',end:'10:00',type:'self',subjectId:'s1',chapter:'甲',label:'',note:''}]};save();editSubject('s1');document.getElementById('schaps').value='甲二\n乙(上)';saveSubject('s1');})()`.replace(/\n/g, '\\n'));
+    st = await state();
+    ok('14.6 章節改名：進度與給分記號保留，指定該章的任務跟著改名', st.subjects[0].chaps[0].n === '甲二' && st.subjects[0].chaps[0].done && st.subjects[0].chaps[0].xp === 1 && st.events['2028-02-28'][0].chapter === '甲二', st.subjects[0]);
+    const mk = await c.eval(`(()=>{document.getElementById('progSearch').value='(';renderProg();const m=document.querySelector('#progList mark');document.getElementById('progSearch').value='';return m&&m.textContent})()`);
+    ok('14.7 搜尋打「(」不會出錯，並標示出來', mk === '(', mk);
+
+    const rx = await c.eval(`[restoredXP({ninjaXP:1234,subjects:[]}),restoredXP({subjects:[{chaps:[{n:'a',xp:1}]}],xpLedger:{'t|1|a':1,'f|1':1}}),restoredXP({subjects:[],ninjaBase:{tasks:1},xpLedger:{'t|1|a':1}})]`);
+    ok('14.8 還原備份帶回修行值：新備份 1234、舊備份推算 55、重置過的不推算', JSON.stringify(rx) === '[1234,55,0]', rx);
+
+    await put({ eng: E0, student: '小明', events: { '2028-03-04': [{ id: 'w', start: '09:00', end: '10:00', type: 'custom', subjectId: null, label: '週末模擬考', note: '' }] } });
+    await c.eval('loadDemo()');
+    st = await state();
+    ok('14.9 載入示範後，單次任務與學生名字還在', st.student === '小明' && !!st.events['2028-03-04'] && st.routine.length === 7, { s: st.student, ev: Object.keys(st.events) });
+
+    await put({ eng: E0, plan: { name: '暑假', start: '2027-07-01', end: '2027-08-25', excludeWeekends: true, restDays: [0], dailyMax: 180, targets: [] }, events: { '2028-02-28': [{ id: 'w', start: '09:00', end: '10:00', type: 'custom', subjectId: null, label: '複習', note: '' }] } });
+    const ms = await c.eval(`document.getElementById('mSum').textContent`);
+    ok('14.10 總目標期間已過 → 說明原因，不說「還沒有科目任務」', ms.includes('總目標期間已經結束') && !ms.includes('還沒有科目任務'), ms.slice(0, 160));
+    const pd = await c.eval(`(()=>{const e={value:'0002-08-01'};setPlanDate('end',e);const a=S.plan.end;e.value='2027-01-01';setPlanDate('end',e);const b=S.plan.end;e.value='2028-06-30';setPlanDate('end',e);return [a,b,S.plan.end]})()`);
+    ok('14.11 日期打到一半、結束早於開始都不收；正常日期才存', JSON.stringify(pd) === '["2027-08-25","2027-08-25","2028-06-30"]', pd);
+    await put({ });
+    await c.tap(navBtn('month'));
+    await c.tap(btnText('#mSum button', '新增第一個任務'));
+    ok('14.12 「新增第一個任務」打開新增視窗（每日英語開著也一樣）', await c.eval(`document.getElementById('sheet').textContent.includes('快速新增任務') && document.getElementById('ov').classList.contains('show')`));
     await c.open(BASE, { clear: true });
   }
 
